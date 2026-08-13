@@ -9,9 +9,6 @@ docs/
 !compose.yaml
 !Dockerfile
 target/
-.mvn/
-mvnw
-mvnw.cmd
 node_modules/
 .vscode/
 .idea/

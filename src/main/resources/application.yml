@@ -15,7 +15,8 @@ management:
         include: health
   endpoint:
     health:
-      show-details: never
+      show-components: always
+      show-details: always
 
 server:
   port: 8080
