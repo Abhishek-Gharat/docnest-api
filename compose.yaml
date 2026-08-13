@@ -1,6 +1,6 @@
 services:
   db:
-    image: pgvector/pgvector:0.8.6-pg16
+    image: pgvector/pgvector:0.8.6-pg16  # pinned version tag
     restart: unless-stopped
     environment:
       POSTGRES_DB: documentqa
@@ -10,9 +10,9 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U documentqa -d documentqa"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      interval: 5s  # EXPERIMENTAL: tune after observing startup time
+      timeout: 5s   # EXPERIMENTAL
+      retries: 5    # EXPERIMENTAL
     networks:
       - docnest
 
@@ -32,10 +32,10 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8080/actuator/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      interval: 10s        # EXPERIMENTAL: tune after observing app startup
+      timeout: 5s          # EXPERIMENTAL
+      retries: 5           # EXPERIMENTAL
+      start_period: 30s    # EXPERIMENTAL
     networks:
       - docnest
 
