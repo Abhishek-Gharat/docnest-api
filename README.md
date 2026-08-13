@@ -1,0 +1,50 @@
+# Document Q&A Assistant — Phase 1 Foundation
+
+## Requirements
+
+- Java 21 (for local `./mvnw` builds; not needed for Docker)
+- Docker and Docker Compose
+
+## Clean-clone startup
+
+```bash
+docker compose up --build
+```
+
+The application starts on `http://localhost:8080`.
+
+## Health
+
+```bash
+curl http://localhost:8080/actuator/health
+```
+
+Expected response shows `UP` with database component healthy.
+
+## Run tests
+
+```bash
+./mvnw test
+```
+
+Tests use Testcontainers with a real PostgreSQL + pgvector image. No API key is required.
+
+## Current scope
+
+Phase 1 proves the stack starts cleanly:
+
+- Spring Boot 4.0.7 on Java 21
+- Spring MVC + JDBC + Flyway
+- PostgreSQL 16 with pgvector via pinned `pgvector/pgvector:0.8.6-pg16`
+- Docker Compose builds and starts both services
+- Actuator health reports database status
+- Flyway owns schema (`V1__enable_vector.sql` enables the `vector` extension)
+- Integration test verifies Spring context, migration, and extension
+
+## Intentionally not implemented
+
+No document upload, ingestion, embeddings, retrieval, chat, conversations, streaming, or provider adapters in this phase.
+
+## Known limitations
+
+- Spring AI 2.0.0 dependency management is not yet included. The artifacts are not available in Maven Central or public Spring repositories as of project creation. They will be added in Phase 2 once published.
