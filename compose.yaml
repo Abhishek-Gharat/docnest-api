@@ -1,7 +1,6 @@
 services:
   db:
     image: pgvector/pgvector:0.8.6-pg16
-    container_name: docnest-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: documentqa
@@ -21,7 +20,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: docnest-app
     restart: unless-stopped
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/documentqa

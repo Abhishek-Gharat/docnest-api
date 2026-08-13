@@ -33,8 +33,9 @@ Tests use Testcontainers with a real PostgreSQL + pgvector image. No API key is 
 
 Phase 1 proves the stack starts cleanly:
 
-- Spring Boot 4.0.7 on Java 21
+- Spring Boot 4.1.0-RC1 on Java 21
 - Spring MVC + JDBC + Flyway
+- Spring AI 2.0.0 BOM imported for Phase 2 provider adapters
 - PostgreSQL 16 with pgvector via pinned `pgvector/pgvector:0.8.6-pg16`
 - Docker Compose builds and starts both services
 - Actuator health reports database status
@@ -47,4 +48,5 @@ No document upload, ingestion, embeddings, retrieval, chat, conversations, strea
 
 ## Known limitations
 
-- Spring AI 2.0.0 dependency management is not yet included. The artifacts are not available in Maven Central or public Spring repositories as of project creation. They will be added in Phase 2 once published.
+- Spring Boot 4.1.0-RC1 is the latest published version in the public Spring milestone repository. No stable 4.0.x release is publicly available as of project creation. The assignment requires Spring Boot 4.x; RC1 satisfies that constraint.
+- Spring AI 2.0.0 artifacts are available in Maven Central and the BOM is imported, but no provider-specific starters are added in Phase 1.
