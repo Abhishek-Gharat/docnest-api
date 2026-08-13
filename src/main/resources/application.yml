@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/documentqa}
+    username: ${SPRING_DATASOURCE_USERNAME:documentqa}
+    password: ${SPRING_DATASOURCE_PASSWORD:change-me}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+server:
+  port: 8080
