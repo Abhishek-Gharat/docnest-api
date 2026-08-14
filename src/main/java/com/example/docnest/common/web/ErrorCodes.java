@@ -10,6 +10,8 @@ public final class ErrorCodes {
 	public static final String DOCUMENT_NOT_FOUND = "DOCUMENT_NOT_FOUND";
 	public static final String INVALID_SORT = "INVALID_SORT";
 	public static final String INGESTION_QUEUE_FULL = "INGESTION_QUEUE_FULL";
+	public static final String MODEL_PROVIDER_UNAVAILABLE = "MODEL_PROVIDER_UNAVAILABLE";
+	public static final String MODEL_RESPONSE_INVALID = "MODEL_RESPONSE_INVALID";
 	public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
 
 	private ErrorCodes() {

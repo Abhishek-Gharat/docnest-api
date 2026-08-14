@@ -23,8 +23,13 @@ public class ChatController {
  @PostMapping(path="/stream",produces=MediaType.TEXT_EVENT_STREAM_VALUE)
  public SseEmitter stream(@Valid @RequestBody ChatRequest request){
   var tenant=TenantContext.get(); String correlationId=UUID.randomUUID().toString(); SseEmitter emitter=new SseEmitter(0L);
-  Thread.startVirtualThread(()->{try{service.stream(tenant,request,correlationId,event->{try{emitter.send(SseEmitter.event().name(name(event)).data(event));}catch(IOException|IllegalStateException e){throw new Disconnected();}});emitter.complete();}catch(Disconnected ignored){}catch(Exception e){try{emitter.send(SseEmitter.event().name("error").data(new ChatStreamEvent.Error("CHAT_STREAM_ERROR","The chat stream could not be completed.",correlationId)));}catch(Exception ignored){}emitter.complete();}}); return emitter;
- }
+Thread.startVirtualThread(()->{try{service.stream(tenant,request,correlationId,event->{try{emitter.send(SseEmitter.event().name(name(event)).data(event));}catch(IOException|IllegalStateException e){throw new Disconnected();}});emitter.complete();}catch(Disconnected ignored){}catch(Exception e){try{emitter.send(SseEmitter.event().name("error").data(new ChatStreamEvent.Error(errorCode(e),"The chat stream could not be completed.",correlationId)));}catch(Exception ignored){}emitter.complete();}}); return emitter;
+  }
+  private static String errorCode(Exception e){
+   if(e instanceof com.example.docnest.ai.ChatException||e instanceof com.example.docnest.ai.EmbeddingException)return "MODEL_PROVIDER_UNAVAILABLE";
+   if(e instanceof ApiException.InvalidRequestException)return "INVALID_REQUEST";
+   return "CHAT_STREAM_ERROR";
+  }
  private static String name(ChatStreamEvent e){if(e instanceof ChatStreamEvent.Start)return "start";if(e instanceof ChatStreamEvent.Token)return "token";if(e instanceof ChatStreamEvent.Complete)return "complete";return "error";}
  @GetMapping("/conversations/{id}")
  public ConversationResponse conversation(@PathVariable String id) {

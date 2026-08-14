@@ -137,4 +137,19 @@ class GroundedChatServiceTest {
         verifyNoInteractions(chat);
         verify(repository).loadRecentTurns(tenant, conversation, 6, 1500);
     }
+
+    @Test
+    void providerFailurePropagatesWithoutPersistingAnIncompleteTurn() {
+        float[] vector = {1};
+        RetrievedChunk chunk = new RetrievedChunk(UUID.randomUUID(), UUID.randomUUID(), "Handbook", "hr",
+                "Evidence content", 2, "Intro", .9);
+        when(embeddings.embed(List.of("Question?"))).thenReturn(List.of(vector));
+        when(repository.retrieve(tenant, null, vector, 3, .75)).thenReturn(List.of(chunk));
+        when(chat.complete(anyString())).thenThrow(new com.example.docnest.ai.ChatException(
+                com.example.docnest.ai.ChatException.Kind.TRANSIENT, "provider down"));
+
+        assertThatThrownBy(() -> service.ask(tenant, new ChatRequest("Question?", null, null)))
+                .isInstanceOf(com.example.docnest.ai.ChatException.class);
+        verify(repository, never()).persist(any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
 }

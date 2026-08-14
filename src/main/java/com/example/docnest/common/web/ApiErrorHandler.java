@@ -1,5 +1,7 @@
 package com.example.docnest.common.web;
 
+import com.example.docnest.ai.ChatException;
+import com.example.docnest.ai.EmbeddingException;
 import com.example.docnest.common.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -68,6 +70,35 @@ public class ApiErrorHandler {
 	public ProblemDetail handleNoResource(NoResourceFoundException e, HttpServletRequest request) {
 		return toProblem(HttpStatus.NOT_FOUND, "Not found", "Resource not found.",
 				"NOT_FOUND", request);
+	}
+
+	@ExceptionHandler(ChatException.class)
+	public ProblemDetail handleChatProvider(ChatException e, HttpServletRequest request) {
+		return providerProblem(e, request);
+	}
+
+	@ExceptionHandler(EmbeddingException.class)
+	public ProblemDetail handleEmbeddingProvider(EmbeddingException e, HttpServletRequest request) {
+		return providerProblem(e, request);
+	}
+
+	private ProblemDetail providerProblem(Exception e, HttpServletRequest request) {
+		boolean malformed;
+		if (e instanceof ChatException ce) {
+			malformed = ce.kind() == ChatException.Kind.MALFORMED_RESPONSE;
+		} else if (e instanceof EmbeddingException ee) {
+			malformed = ee.getKind() == EmbeddingException.Kind.MALFORMED_RESPONSE
+					|| ee.getKind() == EmbeddingException.Kind.DIMENSION_MISMATCH;
+		} else {
+			malformed = false;
+		}
+		if (malformed) {
+			return toProblem(HttpStatus.BAD_GATEWAY, "Invalid model response",
+					"The model provider returned a malformed response.", ErrorCodes.MODEL_RESPONSE_INVALID, request);
+		}
+		return toProblem(HttpStatus.SERVICE_UNAVAILABLE, "Model provider unavailable",
+				"The model provider could not serve the request; retry later.", ErrorCodes.MODEL_PROVIDER_UNAVAILABLE,
+				request);
 	}
 
 	@ExceptionHandler(Exception.class)
