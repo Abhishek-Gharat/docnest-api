@@ -73,6 +73,55 @@ class ChatRepositoryIntegrationTest extends AbstractIntegrationTest {
                 Integer.class, tenant.value(), message, document, chunk)).isEqualTo(1);
     }
 
+    @Test
+    void recentTurnsAreChronologicalCappedAndTenantScoped() {
+        TenantId tenant = new TenantId(UUID.fromString(tenantId));
+        TenantId other = new TenantId(UUID.randomUUID());
+        UUID conversation = conversation(tenant, UUID.randomUUID());
+        for (int i = 1; i <= 5; i++) {
+            jdbc.update("insert into conversation_messages(id,conversation_id,tenant_id,role,content,refused,created_at) values(?,?,?,?,?,?,?)",
+                    UUID.randomUUID(), conversation, tenant.value(), "USER", "question-" + i, false,
+                    Timestamp.from(Instant.now().plusSeconds(i)));
+            jdbc.update("insert into conversation_messages(id,conversation_id,tenant_id,role,content,refused,created_at) values(?,?,?,?,?,?,?)",
+                    UUID.randomUUID(), conversation, tenant.value(), "ASSISTANT", "answer-" + i, false,
+                    Timestamp.from(Instant.now().plusSeconds(i + 1)));
+        }
+        UUID foreign = UUID.randomUUID();
+        conversation(other, foreign);
+        jdbc.update("insert into conversation_messages(id,conversation_id,tenant_id,role,content,refused,created_at) values(?,?,?,?,?,?,?)",
+                UUID.randomUUID(), foreign, other.value(), "USER", "foreign-question", false, Timestamp.from(Instant.now()));
+
+        List<ChatRepository.Turn> turns = repository.loadRecentTurns(tenant, conversation, 3, 10_000);
+
+        assertThat(turns).extracting(ChatRepository.Turn::content)
+                .containsExactly("question-3", "answer-3", "question-4", "answer-4", "question-5", "answer-5");
+        assertThat(repository.loadRecentTurns(tenant, foreign, 3, 10_000)).isEmpty();
+        assertThat(repository.loadRecentTurns(other, foreign, 3, 10_000))
+                .extracting(ChatRepository.Turn::content).containsExactly("foreign-question");
+    }
+
+    @Test
+    void recentTurnsAreTrimmedOldestFirstToTheTokenBudget() {
+        TenantId tenant = new TenantId(UUID.fromString(tenantId));
+        UUID conversation = conversation(tenant, UUID.randomUUID());
+        jdbc.update("insert into conversation_messages(id,conversation_id,tenant_id,role,content,refused,created_at) values(?,?,?,?,?,?,?)",
+                UUID.randomUUID(), conversation, tenant.value(), "USER", "old question text", false, Timestamp.from(Instant.now()));
+        jdbc.update("insert into conversation_messages(id,conversation_id,tenant_id,role,content,refused,created_at) values(?,?,?,?,?,?,?)",
+                UUID.randomUUID(), conversation, tenant.value(), "ASSISTANT", "old answer text", false, Timestamp.from(Instant.now().plusSeconds(1)));
+        jdbc.update("insert into conversation_messages(id,conversation_id,tenant_id,role,content,refused,created_at) values(?,?,?,?,?,?,?)",
+                UUID.randomUUID(), conversation, tenant.value(), "USER", "new question text", false, Timestamp.from(Instant.now().plusSeconds(2)));
+
+        List<ChatRepository.Turn> turns = repository.loadRecentTurns(tenant, conversation, 6, 8);
+
+        assertThat(turns).extracting(ChatRepository.Turn::content).containsExactly("new question text");
+    }
+
+    private UUID conversation(TenantId tenant, UUID id) {
+        jdbc.update("insert into conversations(id,tenant_id,category,created_at,updated_at) values(?,?,?,?,?)",
+                id, tenant.value(), "policy", Timestamp.from(Instant.now()), Timestamp.from(Instant.now()));
+        return id;
+    }
+
     private UUID document(TenantId tenant, String title, String category, String status) {
         UUID id = UUID.randomUUID();
         jdbc.update("insert into documents(id,tenant_id,title,category,filename,media_type,content_hash,size_bytes,status,error_message,chunk_count,storage_key,created_at,updated_at) values(?,?,?,?,?,?,?,?,?::document_status,null,0,?,?,?)",

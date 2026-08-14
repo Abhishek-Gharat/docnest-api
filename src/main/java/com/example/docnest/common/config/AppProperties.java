@@ -41,7 +41,8 @@ public record AppProperties(@Valid Upload upload, @Valid Ai ai, @Valid Ingestion
 			@jakarta.validation.constraints.DecimalMax("1.0") double minSimilarity) { }
 
 	public record Chat(@NotBlank String provider, @NotBlank String refusalMessage,
-			@Min(1) @Max(20000) int maxQuestionChars) { }
+			@Min(1) @Max(20000) int maxQuestionChars,
+			@Min(0) @Max(20) int historyTurns, @Min(0) @Max(10000) int historyTokenBudget) { }
 
 	public record Resilience(
 			@Min(0) @Max(5) int maxRetries,

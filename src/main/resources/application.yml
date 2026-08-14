@@ -33,6 +33,8 @@ app:
     provider: ${APP_CHAT_PROVIDER:deterministic}
     refusal-message: ${APP_CHAT_REFUSAL_MESSAGE:I do not have sufficient grounded evidence to answer that question.}
     max-question-chars: ${APP_CHAT_MAX_QUESTION_CHARS:4000}
+    history-turns: ${APP_CHAT_HISTORY_TURNS:6}
+    history-token-budget: ${APP_CHAT_HISTORY_TOKEN_BUDGET:1500}
   resilience:
     max-retries: ${APP_RESILIENCE_MAX_RETRIES:3}
     retry-backoff-ms: ${APP_RESILIENCE_RETRY_BACKOFF_MS:200}

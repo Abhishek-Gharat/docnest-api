@@ -1,12 +1,15 @@
 package com.example.docnest.chat;
 
 import com.example.docnest.common.TenantId;
+import com.example.docnest.ingestion.chunk.TokenEstimator;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,6 +17,32 @@ import java.util.UUID;
 public class ChatRepository {
     private final NamedParameterJdbcTemplate jdbc;
     public ChatRepository(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    public record Turn(String role, String content) { }
+
+    /**
+     * Loads the most recent turns of a conversation (newest-first capped by maxTurns,
+     * then trimmed oldest-first to the token budget). Chronological order is returned.
+     * Tenant-scoped: an absent or foreign conversation yields an empty list.
+     */
+    public List<Turn> loadRecentTurns(TenantId tenant, UUID conversationId, int maxTurns, int tokenBudget) {
+        List<Turn> turns = new ArrayList<>(jdbc.query(
+            "SELECT role, content FROM conversation_messages WHERE tenant_id=:tenant AND conversation_id=:id" +
+            " ORDER BY created_at DESC, id DESC LIMIT :limit",
+            new MapSqlParameterSource().addValue("tenant", tenant.value()).addValue("id", conversationId)
+                .addValue("limit", Math.max(0, maxTurns) * 2L),
+            (rs, n) -> new Turn(rs.getString("role"), rs.getString("content"))));
+        List<Turn> kept = new ArrayList<>(turns.size());
+        int used = 0;
+        for (Turn turn : turns) {
+            int estimate = TokenEstimator.estimate(turn.content());
+            if (used + estimate > tokenBudget) continue;
+            kept.add(turn);
+            used += estimate;
+        }
+        Collections.reverse(kept);
+        return kept;
+    }
 
     public List<RetrievedChunk> retrieve(TenantId tenant, String category, float[] embedding, int topK, double minimum) {
         String vector = vectorLiteral(embedding);
