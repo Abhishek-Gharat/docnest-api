@@ -32,10 +32,11 @@ public class GroundedChatService {
         boolean refused=chunks.isEmpty();
         String answer=refused?properties.chat().refusalMessage():chat.complete(prompt(q,chunks,history));
         UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer,refused,chunks);
+        Usage usage=recordUsage(estimate(prompt(q,chunks,history)),estimate(answer));
         metrics.counter("docnest.chat.requests","result",refused?"refused":"answered").increment();
         log.info("Grounded chat result={} evidenceCount={} historyTurns={}",refused?"refused":"answered",chunks.size(),history.size());
         List<CitationResponse> citations=chunks.stream().map(c->new CitationResponse(c.documentId().toString(),c.title(),c.pageNumber(),c.section(),c.similarity(),ChatRepository.excerpt(c.content()))).toList();
-        return new ChatResponse(conversation.toString(),message.toString(),answer,refused,citations);
+        return new ChatResponse(conversation.toString(),message.toString(),answer,refused,citations,usage);
     }
     private List<ChatRepository.Turn> history(TenantId tenant,UUID conversation){
         var c=properties.chat();
@@ -64,16 +65,26 @@ public class GroundedChatService {
         List<RetrievedChunk> chunks=repository.retrieve(tenant,blankToNull(request.category()),vector,properties.retrieval().topK(),properties.retrieval().minSimilarity());
         events.accept(new ChatStreamEvent.Start(conversation.toString(),correlationId));
         boolean refused=chunks.isEmpty();
-        if(refused){String answer=properties.chat().refusalMessage(); UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer,true,chunks); events.accept(new ChatStreamEvent.Complete(conversation.toString(),message.toString(),answer,true,List.of(),correlationId)); return;}
+        if(refused){String answer=properties.chat().refusalMessage(); UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer,true,chunks); Usage usage=recordUsage(estimate(prompt(q,chunks,history)),estimate(answer)); events.accept(new ChatStreamEvent.Usage(usage.inputTokens(),usage.outputTokens(),usage.estimatedCostUsd())); events.accept(new ChatStreamEvent.Complete(conversation.toString(),message.toString(),answer,true,List.of(),correlationId)); return;}
         StringBuilder answer=new StringBuilder();
         chat.stream(prompt(q,chunks,history),part->{if(part!=null&&!part.isEmpty()){answer.append(part);events.accept(new ChatStreamEvent.Token(part));}});
         UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer.toString(),false,chunks);
         List<CitationResponse> citations=chunks.stream().map(c->new CitationResponse(c.documentId().toString(),c.title(),c.pageNumber(),c.section(),c.similarity(),c.content())).toList();
+        Usage usage=recordUsage(estimate(prompt(q,chunks,history)),estimate(answer.toString()));
+        events.accept(new ChatStreamEvent.Usage(usage.inputTokens(),usage.outputTokens(),usage.estimatedCostUsd()));
         events.accept(new ChatStreamEvent.Complete(conversation.toString(),message.toString(),answer.toString(),false,citations,correlationId));
     }
     public ConversationResponse getConversation(TenantId tenant, UUID conversationId) {
         return repository.findConversation(tenant, conversationId);
     }
     private static String blankToNull(String s){return s==null||s.isBlank()?null:s.strip();}
+    private static int estimate(String text){return (text.length()+3)/4;}
+    private Usage recordUsage(int inputTokens,int outputTokens){
+        double cost=0.0;
+        metrics.counter("docnest.chat.usage_tokens","kind","input").increment(inputTokens);
+        metrics.counter("docnest.chat.usage_tokens","kind","output").increment(outputTokens);
+        metrics.counter("docnest.chat.estimated_cost_usd").increment(cost);
+        return new Usage(inputTokens,outputTokens,cost);
+    }
 }
  

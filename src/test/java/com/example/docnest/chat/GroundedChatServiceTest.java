@@ -12,6 +12,7 @@ import org.mockito.ArgumentCaptor;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -23,6 +24,7 @@ class GroundedChatServiceTest {
     private ChatGateway chat;
     private ChatRepository repository;
     private GroundedChatService service;
+    private SimpleMeterRegistry metrics;
     private final TenantId tenant = new TenantId(UUID.randomUUID());
 
     @BeforeEach
@@ -30,6 +32,7 @@ class GroundedChatServiceTest {
         embeddings = mock(EmbeddingGateway.class);
         chat = mock(ChatGateway.class);
         repository = mock(ChatRepository.class);
+        metrics = new SimpleMeterRegistry();
         AppProperties properties = new AppProperties(
                 new AppProperties.Upload("build/test", 20_971_520),
                 new AppProperties.Ai("deterministic", "test", 1536),
@@ -37,7 +40,7 @@ class GroundedChatServiceTest {
                 new AppProperties.Retrieval(3, .75),
                 new AppProperties.Chat("deterministic", "REFUSAL", 100, 6, 1500),
                 new AppProperties.Resilience(3, 200L, 5, 30000L));
-        service = new GroundedChatService(embeddings, chat, repository, properties, new SimpleMeterRegistry());
+        service = new GroundedChatService(embeddings, chat, repository, properties, metrics);
     }
 
     @Test
@@ -151,5 +154,68 @@ class GroundedChatServiceTest {
         assertThatThrownBy(() -> service.ask(tenant, new ChatRequest("Question?", null, null)))
                 .isInstanceOf(com.example.docnest.ai.ChatException.class);
         verify(repository, never()).persist(any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void reportsEstimatedTokenUsageAndMetricsForAnsweredAndRefusedTurns() {
+        float[] vector = {1};
+        RetrievedChunk chunk = new RetrievedChunk(UUID.randomUUID(), UUID.randomUUID(), "Handbook", "hr",
+                "Evidence content", 2, "Intro", .9);
+        when(embeddings.embed(List.of("What benefits apply?"))).thenReturn(List.of(vector));
+        when(repository.retrieve(tenant, "hr", vector, 3, .75)).thenReturn(List.of(chunk));
+        when(chat.complete(anyString())).thenReturn("Health and dental benefits apply.");
+        when(repository.persist(eq(tenant), any(), eq("hr"), eq("What benefits apply?"),
+                eq("Health and dental benefits apply."), eq(false), eq(List.of(chunk)))).thenReturn(UUID.randomUUID());
+
+        ChatResponse answered = service.ask(tenant, new ChatRequest("What benefits apply?", "hr", null));
+
+        assertThat(answered.usage().inputTokens()).isPositive();
+        assertThat(answered.usage().outputTokens()).isPositive();
+        assertThat(answered.usage().estimatedCostUsd()).isZero();
+
+        when(embeddings.embed(List.of("Unknown topic?"))).thenReturn(List.of(vector));
+        when(repository.retrieve(tenant, null, vector, 3, .75)).thenReturn(List.of());
+        when(repository.persist(eq(tenant), any(), isNull(), eq("Unknown topic?"),
+                eq("REFUSAL"), eq(true), eq(List.of()))).thenReturn(UUID.randomUUID());
+
+        ChatResponse refused = service.ask(tenant, new ChatRequest("Unknown topic?", null, null));
+
+        assertThat(refused.usage().outputTokens()).isEqualTo((7 + 3) / 4);
+        assertThat(metrics.counter("docnest.chat.usage_tokens", "kind", "input").count()).isEqualTo(
+                answered.usage().inputTokens() + refused.usage().inputTokens());
+        assertThat(metrics.counter("docnest.chat.usage_tokens", "kind", "output").count()).isEqualTo(
+                answered.usage().outputTokens() + refused.usage().outputTokens());
+        assertThat(metrics.counter("docnest.chat.estimated_cost_usd").count()).isEqualTo(0.0);
+    }
+
+    @Test
+    void streamEmitsUsageBeforeComplete() {
+        float[] vector = {1};
+        RetrievedChunk chunk = new RetrievedChunk(UUID.randomUUID(), UUID.randomUUID(), "Handbook", "hr",
+                "Evidence content", 2, "Intro", .9);
+        when(embeddings.embed(List.of("What benefits apply?"))).thenReturn(List.of(vector));
+        when(repository.retrieve(tenant, "hr", vector, 3, .75)).thenReturn(List.of(chunk));
+        doAnswer(inv -> {
+            ((Consumer<String>) inv.getArgument(1)).accept("Health");
+            ((Consumer<String>) inv.getArgument(1)).accept(" and dental");
+            return null;
+        }).when(chat).stream(anyString(), any());
+        when(repository.persist(eq(tenant), any(), eq("hr"), eq("What benefits apply?"),
+                eq("Health and dental"), eq(false), eq(List.of(chunk)))).thenReturn(UUID.randomUUID());
+
+        List<ChatStreamEvent> events = new java.util.ArrayList<>();
+        service.stream(tenant, new ChatRequest("What benefits apply?", "hr", null), "corr",
+                events::add);
+
+        assertThat(events).filteredOn(e -> e instanceof ChatStreamEvent.Usage).singleElement().satisfies(e -> {
+            ChatStreamEvent.Usage u = (ChatStreamEvent.Usage) e;
+            assertThat(u.inputTokens()).isPositive();
+            assertThat(u.outputTokens()).isEqualTo((17 + 3) / 4);
+        });
+        ChatStreamEvent.Usage usage = (ChatStreamEvent.Usage) events.stream()
+                .filter(e -> e instanceof ChatStreamEvent.Usage).findFirst().orElseThrow();
+        ChatStreamEvent.Complete complete = (ChatStreamEvent.Complete) events.stream()
+                .filter(e -> e instanceof ChatStreamEvent.Complete).findFirst().orElseThrow();
+        assertThat(events.indexOf(usage)).isLessThan(events.indexOf(complete));
     }
 }

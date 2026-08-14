@@ -30,7 +30,7 @@ Thread.startVirtualThread(()->{try{service.stream(tenant,request,correlationId,e
    if(e instanceof ApiException.InvalidRequestException)return "INVALID_REQUEST";
    return "CHAT_STREAM_ERROR";
   }
- private static String name(ChatStreamEvent e){if(e instanceof ChatStreamEvent.Start)return "start";if(e instanceof ChatStreamEvent.Token)return "token";if(e instanceof ChatStreamEvent.Complete)return "complete";return "error";}
+  private static String name(ChatStreamEvent e){if(e instanceof ChatStreamEvent.Start)return "start";if(e instanceof ChatStreamEvent.Token)return "token";if(e instanceof ChatStreamEvent.Usage)return "usage";if(e instanceof ChatStreamEvent.Complete)return "complete";return "error";}
  @GetMapping("/conversations/{id}")
  public ConversationResponse conversation(@PathVariable String id) {
   var tenant = TenantContext.get();
