@@ -25,6 +25,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/documentqa
       SPRING_DATASOURCE_USERNAME: documentqa
       SPRING_DATASOURCE_PASSWORD: change-me
+      APP_UPLOAD_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
     ports:
       - "8080:8080"
     depends_on:
@@ -41,6 +44,7 @@ services:
 
 volumes:
   pgdata:
+  uploads:
 
 networks:
   docnest:
