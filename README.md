@@ -33,6 +33,17 @@ curl -X POST http://localhost:8080/api/v1/chat \
   -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \
   -H "Content-Type: application/json" \
   -d '{"question":"What is the late fee?"}'
+
+# retrieve a conversation (use the conversationId returned by chat)
+curl http://localhost:8080/api/v1/chat/conversations/<conversationId> \
+  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111"
+
+# stream an answer as SSE (-N disables curl response buffering)
+curl -N -X POST http://localhost:8080/api/v1/chat/stream \
+  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"question":"What is the late fee?"}'
 ```
 
 ### Tests
@@ -136,7 +147,8 @@ optional and echoed; it also flows through the async ingestion path (MDC).
 | `GET /api/v1/documents/{id}` | detail incl. `errorReason` |
 | `DELETE /api/v1/documents/{id}` | cascades chunks + embeddings (and citations via FK), answers stop citing it |
 | `POST /api/v1/chat` | grounded answer + `sources[]`; `category` filters retrieval at the DB; refusal when nothing clears the threshold |
-| `GET /api/v1/conversations/{id}` | full history |
+| `POST /api/v1/chat/stream` | SSE grounded answer stream with `start`, `token`, `complete`, and `error` event types |
+| `GET /api/v1/chat/conversations/{id}` | retrieves the tenant-scoped conversation with its messages and citations; another tenant cannot access it |
 
 Errors are RFC 9457 Problem Details with a correlation ID — no stack traces to
 clients.
@@ -150,14 +162,33 @@ clients.
 - Testcontainers integration tests on a real pgvector image: upload pipeline,
   async ingestion to READY, idempotent re-upload, queue saturation, oversize,
   cross-tenant isolation on retrieval, refusal path, chat + citations,
-  conversation persistence, startup recovery. 73 tests, green with no API key.
+  conversation persistence and retrieval, SSE event sequencing, gateway
+  resilience, startup recovery. **83 tests: 0 failures, 0 errors, 0 skipped.**
+
+## Resilience
+
+The embedding and chat gateways are wrapped by lightweight, dependency-free
+resilience components. Exponential retry waits `backoff × 2^attempt` before
+retrying eligible transient operations (up to the configured retry count).
+Independent three-state circuit breakers (`CLOSED → OPEN → HALF_OPEN`) open
+after the failure threshold, fail fast during the open window, then allow a
+recovery probe; success closes and resets the breaker, while failure reopens it.
+Streaming calls are circuit-protected but are not replayed after output begins.
+
+| Environment key | Default | Purpose |
+|---|---:|---|
+| `APP_RESILIENCE_MAX_RETRIES` | `3` | maximum retries after the initial attempt |
+| `APP_RESILIENCE_RETRY_BACKOFF_MS` | `200` | initial exponential backoff in milliseconds |
+| `APP_RESILIENCE_CB_FAILURE_THRESHOLD` | `5` | failures before a gateway circuit opens |
+| `APP_RESILIENCE_CB_OPEN_WINDOW_MS` | `30000` | milliseconds to fail fast before a half-open probe |
 
 ## Configuration
 
 See `.env.example` for the full list: database URL, `APP_UPLOAD_DIR`,
 `APP_UPLOAD_MAX_SIZE_BYTES`, `APP_AI_PROVIDER`, `APP_EMBEDDING_MODEL`,
 `APP_INGESTION_*` (workers, queue, batch size, recovery), `APP_RETRIEVAL_*`
-(top-k, min-similarity), `APP_CHAT_PROVIDER`, `APP_CHAT_REFUSAL_MESSAGE`.
+(top-k, min-similarity), `APP_CHAT_PROVIDER`, `APP_CHAT_REFUSAL_MESSAGE`, and
+`APP_RESILIENCE_*` (retry and circuit-breaker settings described above).
 
 Provider selection is purely config (`APP_AI_PROVIDER` / `APP_CHAT_PROVIDER`),
 so a real OpenAI/Anthropic/Gemini/Ollama adapter can be added without touching
@@ -171,16 +202,9 @@ the services that depend on the gateway interfaces.
    implementing `EmbeddingGateway`/`ChatGateway` are config-only to activate.
    With two more weeks I would implement an OpenAI-compatible adapter pair, then
    calibrate the threshold against the golden question set.
-2. **No streaming yet** (`POST /api/v1/chat/stream`). Conversation memory and
-   the non-streaming grounded answer are in place; streaming needs the gateway
-   to expose an SSE-flushable completion plus disconnect-driven cancellation,
-   which is the next feature I would build.
-3. **No circuit breaker / retry on provider failures.** The stub never fails;
-   `EmbeddingException.CONFIGURATION` is the only failure mode today. A real
-   adapter would add backoff + a circuit breaker around the network call.
-4. **No token/cost metrics from a real model** — correlation IDs and request
+2. **No token/cost metrics from a real model** — correlation IDs and request
    metrics exist; token-in/out and cost are only meaningful with a real provider.
-5. **Startup recovery runs once** (on `ApplicationReadyEvent`), not on a
+3. **Startup recovery runs once** (on `ApplicationReadyEvent`), not on a
    schedule; a periodic sweeper would close the gap for a worker that dies mid-queue.
 
 ## One thing that surprised me
