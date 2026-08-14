@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class GroundedChatService {
@@ -41,6 +42,25 @@ public class GroundedChatService {
         return p.append("</evidence>\n<question>").append(PromptSafety.escapeForPrompt(question)).append("</question>").toString();
     }
     private static UUID parseConversation(String raw){try{return raw==null||raw.isBlank()?UUID.randomUUID():UUID.fromString(raw);}catch(IllegalArgumentException e){throw new ApiException.InvalidRequestException("conversationId must be a UUID.");}}
+    public void stream(TenantId tenant, ChatRequest request, String correlationId, Consumer<ChatStreamEvent> events) {
+        String q=PromptSafety.clean(request.question());
+        if(q.length()>properties.chat().maxQuestionChars()) throw new ApiException.InvalidRequestException("Question is too long.");
+        if(PromptSafety.suspicious(q)) throw new ApiException.InvalidRequestException("Prompt-injection content is not allowed.");
+        UUID conversation=parseConversation(request.conversationId());
+        float[] vector=embeddings.embed(List.of(q)).getFirst();
+        List<RetrievedChunk> chunks=repository.retrieve(tenant,blankToNull(request.category()),vector,properties.retrieval().topK(),properties.retrieval().minSimilarity());
+        events.accept(new ChatStreamEvent.Start(conversation.toString(),correlationId));
+        boolean refused=chunks.isEmpty();
+        if(refused){String answer=properties.chat().refusalMessage(); UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer,true,chunks); events.accept(new ChatStreamEvent.Complete(conversation.toString(),message.toString(),answer,true,List.of(),correlationId)); return;}
+        StringBuilder answer=new StringBuilder();
+        chat.stream(prompt(q,chunks),part->{if(part!=null&&!part.isEmpty()){answer.append(part);events.accept(new ChatStreamEvent.Token(part));}});
+        UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer.toString(),false,chunks);
+        List<CitationResponse> citations=chunks.stream().map(c->new CitationResponse(c.documentId().toString(),c.title(),c.pageNumber(),c.section(),c.similarity(),c.content())).toList();
+        events.accept(new ChatStreamEvent.Complete(conversation.toString(),message.toString(),answer.toString(),false,citations,correlationId));
+    }
+    public ConversationResponse getConversation(TenantId tenant, UUID conversationId) {
+        return repository.findConversation(tenant, conversationId);
+    }
     private static String blankToNull(String s){return s==null||s.isBlank()?null:s.strip();}
 }
  

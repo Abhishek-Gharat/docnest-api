@@ -69,6 +69,9 @@ public class ApiException extends RuntimeException {
 			super(HttpStatus.NOT_FOUND, ErrorCodes.DOCUMENT_NOT_FOUND, "Document not found",
 					"The requested document does not exist or belongs to another tenant.");
 		}
+		public DocumentNotFoundException(String detail) {
+			super(HttpStatus.NOT_FOUND, ErrorCodes.DOCUMENT_NOT_FOUND, "Document not found", detail);
+		}
 	}
 
 	public static class InvalidSortException extends ApiException {

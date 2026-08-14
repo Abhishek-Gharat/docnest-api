@@ -61,8 +61,14 @@ class ChatRepositoryIntegrationTest extends AbstractIntegrationTest {
                 tenant.value(), conversation)).isEqualTo(1);
         assertThat(jdbc.queryForObject("select count(*) from conversations where tenant_id=? and id=?", Integer.class,
                 other.value(), conversation)).isZero();
-        assertThat(jdbc.queryForList("select role,content from conversation_messages where tenant_id=? and conversation_id=? order by created_at,id",
-                tenant.value(), conversation)).hasSize(2);
+        var messages = jdbc.queryForList("select role,content,created_at from conversation_messages where tenant_id=? and conversation_id=? order by created_at,id",
+                tenant.value(), conversation);
+        assertThat(messages).extracting(row -> row.get("role")).containsExactly("USER", "ASSISTANT");
+        assertThat(jdbc.queryForObject("""
+                select max(created_at) filter (where role='ASSISTANT')
+                     > max(created_at) filter (where role='USER')
+                from conversation_messages where tenant_id=? and conversation_id=?
+                """, Boolean.class, tenant.value(), conversation)).isTrue();
         assertThat(jdbc.queryForObject("select count(*) from message_citations where tenant_id=? and message_id=? and document_id=? and chunk_id=?",
                 Integer.class, tenant.value(), message, document, chunk)).isEqualTo(1);
     }
