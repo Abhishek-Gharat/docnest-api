@@ -3,9 +3,6 @@ package com.example.docnest.ai;
 import com.example.docnest.common.config.AppProperties;
 import org.springframework.stereotype.Component;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,16 +32,25 @@ public final class ConfiguredEmbeddingGateway implements EmbeddingGateway {
     }
 
     private static float[] vector(String text, int dimensions) {
-        try {
-            byte[] seed = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-            float[] result = new float[dimensions];
-            for (int i = 0; i < dimensions; i++) {
-                int value = seed[i % seed.length] & 0xff;
-                result[i] = (value - 127.5f) / 127.5f;
-            }
-            return result;
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+        double[] accumulator = new double[dimensions];
+        String normalized = text.toLowerCase();
+        for (int i = 0; i + 3 <= normalized.length(); i++) {
+            int hash = normalized.substring(i, i + 3).hashCode();
+            int index = Math.floorMod(hash, dimensions);
+            accumulator[index] += (hash & 1) == 0 ? 1 : -1;
         }
+        double norm = 0;
+        for (double value : accumulator) {
+            norm += value * value;
+        }
+        norm = Math.sqrt(norm);
+        float[] result = new float[dimensions];
+        if (norm == 0) {
+            return result;
+        }
+        for (int i = 0; i < dimensions; i++) {
+            result[i] = (float) (accumulator[i] / norm);
+        }
+        return result;
     }
 }

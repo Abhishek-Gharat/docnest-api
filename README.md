@@ -96,13 +96,15 @@ Recursive length-based chunking with overlap:
 ## Embedding model, dimensions, cost
 
 The `EmbeddingGateway` boundary is config-selected. The shipped
-`deterministic` provider derives a 1536-dim vector from the SHA-256 of the text
-(`app.ai.embedding-dimensions=1536`, matching the `vector(1536)` column):
+`deterministic` provider derives a 1536-dim vector by signed feature-hashing of
+lower-cased character trigrams, L2-normalized (`app.ai.embedding-dimensions=1536`,
+matching the `vector(1536)` column):
 
 - **Cost: $0** — it never calls a network API.
-- It is intentionally *not* semantically meaningful; it exists so the full
-  pipeline (batch embed → write vectors → HNSW → vector search → READY) runs and
-  is testable with no key.
+- It is a *lexical* embedding, not a semantic one: texts that share trigrams
+  ("late fee for term 2") score similar, unrelated texts do not — enough for the
+  full pipeline (batch embed → write vectors → HNSW → vector search → READY) to
+  run and be testable with no key, but a real provider is required for meaning.
 - Swapping to a real provider is config-only (`APP_AI_PROVIDER=openai`,
   `APP_EMBEDDING_MODEL=...`); a real adapter implements the same interface.
   Per-1000-pages cost then depends on the provider (roughly $0.02–0.10 at 2026
@@ -111,14 +113,14 @@ The `EmbeddingGateway` boundary is config-selected. The shipped
 
 ## Similarity threshold
 
-`APP_RETRIEVAL_MIN_SIMILARITY=0.20`. Because the deterministic vectors are
-hash-derived, cosine similarity is not a calibrated semantic measure — the
-threshold is a low floor that filters unrelated noise while the stub is in
-place. Before production use it must be calibrated against the fixed evaluation
-question set (e.g. tune until out-of-scope questions consistently fall below the
-cut): with a real embedding model that calibration is the same exercise the
-brief describes. The refusal path itself is provider-independent and always
-tested (no chunk clears the threshold → fixed refusal, no model call).
+`APP_RETRIEVAL_MIN_SIMILARITY=0.20`. With the deterministic trigram embedding
+the separation is reproducible: a question about the document scores ~0.45–0.66
+against its chunk, an unrelated question ~0.15 (asserted in
+`ConfiguredEmbeddingGatewayTest`). The threshold sits between those bands; the
+refusal path itself is provider-independent and always tested (no chunk clears
+the threshold → fixed refusal, no model call). For a real semantic provider this
+must be re-calibrated against the fixed evaluation question set (tune until
+out-of-scope questions consistently fall below the cut).
 
 ## API
 
