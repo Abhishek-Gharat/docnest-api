@@ -1,103 +1,190 @@
-# Document Q&A Assistant — Phase 2: Uploads, Documents & Ingestion
+# Document Q&A Assistant — RAG backend
 
-## Requirements
+A tenant-scoped RAG service: upload school documents (PDF, DOCX, TXT, Markdown),
+ingest them asynchronously into a pgvector-backed store, and ask grounded
+natural-language questions that answer only from retrieved evidence, with
+citations back to the source document and page.
 
-- Java 21 (for local `./mvnw` builds; not needed for Docker)
-- Docker and Docker Compose
+- Java 21 · Spring Boot 4.0.5 · Spring AI 2.x BOM · PostgreSQL 16 + pgvector
+- Build: Maven wrapper · Migrations: Flyway (no `ddl-auto`)
 
-## Clean-clone startup
+## Run it in under five minutes
+
+Requirements: Java 21 (for local builds; not needed for Docker), Docker + Compose.
 
 ```bash
 docker compose up --build
+# http://localhost:8080/actuator/health  ->  {"status":"UP", ...}
 ```
 
-The application starts on `http://localhost:8080`. Uploaded files are stored in the
-named `uploads` volume (inside the container at `/data/uploads`).
+The stack starts Postgres + pgvector and the app (uploads live in the named
+`uploads` volume). No API key is needed — the provider gateway defaults to a
+deterministic local implementation (see "Provider selection" below).
 
-## Health
+### Smoke test
 
 ```bash
-curl http://localhost:8080/actuator/health
+# upload
+curl -X POST http://localhost:8080/api/v1/documents \
+  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \
+  -F "file=@policy.txt" -F "category=FEES"
+# ask (after the document reaches READY)
+curl -X POST http://localhost:8080/api/v1/chat \
+  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the late fee?"}'
 ```
 
-Expected response shows `UP` with database component healthy.
-
-## Run tests
+### Tests
 
 ```bash
 ./mvnw test
 ```
 
-Tests use Testcontainers with a real PostgreSQL + pgvector image. No API key is required.
+Testcontainers spins up a real pgvector image; the model is stubbed, so the
+suite passes with no API key set.
 
-## API (Phase 2)
+## Architecture
 
-Every `/api/v1/**` request must carry the tenant header:
+**Ingestion path** (async, bounded):
 
-```text
-X-Tenant-Id: <UUID>
+```
+multipart upload → 202 + PROCESSING
+  → content-signature type detection (Tika sniff) + SHA-256 de-dup
+  → enqueue job {tenant, document, correlationId, attempt}  (2 workers, queue 20)
+  → extract page/section-preserving text   (PDFBox / Tika XHTML / strict UTF-8)
+  → chunk (450-token target, 600 hard max, 75 overlap, page-bound, section-aware)
+  → embed in batches (deterministic local gateway, 1536-dim)
+  → single replace-and-READY transaction per document (delete prior chunks, insert
+    chunks+vectors, set READY + chunk_count)
+  → failures mark FAILED with a machine-readable reason
 ```
 
-A `X-Correlation-Id` header is optional; one is generated and echoed in every response.
+Startup recovery: on `ApplicationReadyEvent` the coordinator re-queues documents
+stuck in `PROCESSING` past a grace period (file missing → `STORAGE_FILE_MISSING`;
+attempts exhausted → `INGESTION_ATTEMPTS_EXHAUSTED`).
 
-### Upload a document
+**Query path**:
 
-```bash
-curl -X POST http://localhost:8080/api/v1/documents \
-  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111" \
-  -F "file=@policy.pdf" \
-  -F "title=Fee Policy" \
-  -F "category=FEES"
+```
+POST /api/v1/chat  {question, conversationId?, category?}
+  → embed question → DB vector search (cosine, HNSW) with tenant_id + status='READY'
+    predicates, category metadata filter, LIMIT topK  — retrieval happens in Postgres,
+    never post-filtered in Java
+  → no chunk clears the threshold → fixed refusal, LLM never called
+  → else build evidence-only prompt → chat gateway → answer + citations
+  → persist turn + citations; return conversationId, answer, sources[]
 ```
 
-- `file` is required; `title` and `category` (pattern `[A-Z][A-Z0-9_-]*`) are optional.
-- Supported types: PDF, DOCX, TXT, Markdown — detected from content, cross-checked
-  against the declared MIME type and file extension.
-- Returns `202 Accepted` with the document; status `PROCESSING` means ingestion is
-  running in the background (chunking completes asynchronously).
-- Re-uploading identical bytes in the same tenant returns the existing document with
-  `duplicate: true`; no duplicate chunks are created.
-- Queue saturation returns `503` with `Retry-After: 30`; nothing is persisted.
+## Chunking strategy
 
-### List, detail, delete
+Recursive length-based chunking with overlap:
 
-```bash
-curl "http://localhost:8080/api/v1/documents?page=0&size=10&sort=desc" \
-  -H "X-Tenant-Id: 11111111-1111-1111-1111-111111111111"
-curl http://localhost:8080/api/v1/documents/{id} -H "X-Tenant-Id: ..."
-curl -X DELETE http://localhost:8080/api/v1/documents/{id} -H "X-Tenant-Id: ..."
-```
+- **Target 450 tokens, hard maximum 600** — small enough that an evidence window
+  of 5 chunks (~2,250 tokens) fits comfortably in a model context while keeping
+  each chunk topically tight.
+- **Overlap 75 tokens (~17%)** — helps follow-ups that straddle a boundary
+  ("what about for class 9?" after a sentence is split across two chunks).
+- **Never crosses a page boundary** — citations carry the source page; a chunk
+  must not cite two pages. Splitting at page boundaries degrades purity slightly,
+  but page-accurate citations are worth more for this domain.
+- **Section-aware** — heading lines (from DOCX styles or Markdown `#`) flow into
+  every chunk that follows them within a page.
+- Token count is a whitespace-normalized estimate (`ceil(len/4)`), not a real
+  tokenizer; the overlap therefore has a ±1 estimate error at boundaries.
 
-Detail includes `status`, `chunkCount`, `errorReason` (when failed), and timestamps.
+## Embedding model, dimensions, cost
 
-## Current scope
+The `EmbeddingGateway` boundary is config-selected. The shipped
+`deterministic` provider derives a 1536-dim vector from the SHA-256 of the text
+(`app.ai.embedding-dimensions=1536`, matching the `vector(1536)` column):
 
-Phase 2 builds on the Phase 1 foundation:
+- **Cost: $0** — it never calls a network API.
+- It is intentionally *not* semantically meaningful; it exists so the full
+  pipeline (batch embed → write vectors → HNSW → vector search → READY) runs and
+  is testable with no key.
+- Swapping to a real provider is config-only (`APP_AI_PROVIDER=openai`,
+  `APP_EMBEDDING_MODEL=...`); a real adapter implements the same interface.
+  Per-1000-pages cost then depends on the provider (roughly $0.02–0.10 at 2026
+  embedding rates for ~1.5M tokens), and a committed key is an automatic fail —
+  keys are read from the environment only.
 
-- Spring Boot 4.0.5 on Java 21
-- Spring MVC + JDBC + Flyway; PostgreSQL 16 with pgvector (`pgvector/pgvector:0.8.6-pg16`)
-- Tenant-scoped documents: upload, list (paginated/sorted), detail, delete — every
-  statement carries the tenant predicate
-- Content-signature type detection (Apache Tika 3.3.2) with declared-MIME cross-checks
-- Page-preserving PDF extraction (PDFBox 3.0.8), DOCX paragraphs with nearest-heading
-  sections (Tika XHTML walk), strict UTF-8 TXT/Markdown extraction with binary rejection
-- Deterministic chunking: 450-token target, 600 hard maximum, 75-token overlap, pages
-  never crossed, sections flow into chunks
-- Bounded asynchronous ingestion (2 workers, queue capacity 20); documents end at
-  `PROCESSING` with persisted chunks — never `READY` (see ADR-002 in
-  `docs/PHASE_02_UPLOAD_AND_DOCUMENTS.md`); failures record a machine-readable reason
-- RFC 9457 Problem Details for errors with `X-Correlation-Id` support
+## Similarity threshold
 
-## Intentionally not implemented
+`APP_RETRIEVAL_MIN_SIMILARITY=0.20`. Because the deterministic vectors are
+hash-derived, cosine similarity is not a calibrated semantic measure — the
+threshold is a low floor that filters unrelated noise while the stub is in
+place. Before production use it must be calibrated against the fixed evaluation
+question set (e.g. tune until out-of-scope questions consistently fall below the
+cut): with a real embedding model that calibration is the same exercise the
+brief describes. The refusal path itself is provider-independent and always
+tested (no chunk clears the threshold → fixed refusal, no model call).
 
-Embeddings, vector search, retrieval, chat, conversations, streaming, and provider
-adapters are Phase 3+. The `embedding vector(1536)` column exists but stays null and is
-not indexed until then.
+## API
 
-## Known limitations
+Every `/api/v1/**` request carries `X-Tenant-Id: <uuid>`; documents, chunks,
+conversations, and citations are all tenant-scoped in both the schema
+(composite PKs on `tenant_id`) and every query predicate. `X-Correlation-Id` is
+optional and echoed; it also flows through the async ingestion path (MDC).
 
-- Spring Boot 4.0.5 is pinned to a stable 4.0.x release compatible with Spring AI 2.0.x.
-- Spring AI 2.0.0 BOM is imported for dependency management, but no provider-specific
-  starters or runtime AI integration exist yet.
-- Chunk boundaries are heuristic (token estimate, not a real tokenizer); the overlap
-  only applies within a page.
+| Endpoint | Notes |
+|---|---|
+| `POST /api/v1/documents` | multipart `file` (+ optional `title`, `category`); 202 + `PROCESSING`; 415 unsupported type; 413 over 20 MB; duplicate SHA-256 → existing doc with `duplicate:true`; 503 + `Retry-After` on queue saturation |
+| `GET /api/v1/documents?page=&size=&sort=` | paginated list with status, chunk count, size |
+| `GET /api/v1/documents/{id}` | detail incl. `errorReason` |
+| `DELETE /api/v1/documents/{id}` | cascades chunks + embeddings (and citations via FK), answers stop citing it |
+| `POST /api/v1/chat` | grounded answer + `sources[]`; `category` filters retrieval at the DB; refusal when nothing clears the threshold |
+| `GET /api/v1/conversations/{id}` | full history |
+
+Errors are RFC 9457 Problem Details with a correlation ID — no stack traces to
+clients.
+
+## Testing
+
+- Chunker unit tests: empty file, single word, multi-chunk, exact-boundary,
+  hard-max, overlap carry, page boundary, section flow.
+- Extractor unit tests: PDF page preservation, encrypted-PDF rejection, DOCX
+  heading sections, ZWSP/BOM stripping, binary (invalid UTF-8) rejection.
+- Testcontainers integration tests on a real pgvector image: upload pipeline,
+  async ingestion to READY, idempotent re-upload, queue saturation, oversize,
+  cross-tenant isolation on retrieval, refusal path, chat + citations,
+  conversation persistence, startup recovery. 73 tests, green with no API key.
+
+## Configuration
+
+See `.env.example` for the full list: database URL, `APP_UPLOAD_DIR`,
+`APP_UPLOAD_MAX_SIZE_BYTES`, `APP_AI_PROVIDER`, `APP_EMBEDDING_MODEL`,
+`APP_INGESTION_*` (workers, queue, batch size, recovery), `APP_RETRIEVAL_*`
+(top-k, min-similarity), `APP_CHAT_PROVIDER`, `APP_CHAT_REFUSAL_MESSAGE`.
+
+Provider selection is purely config (`APP_AI_PROVIDER` / `APP_CHAT_PROVIDER`),
+so a real OpenAI/Anthropic/Gemini/Ollama adapter can be added without touching
+the services that depend on the gateway interfaces.
+
+## Known limitations (honest gaps)
+
+1. **No real model provider is wired up.** The deterministic gateways make the
+   full pipeline real and testable but produce hash-based (non-semantic)
+   vectors and echo the top retrieved snippet as the "answer". Real adapters
+   implementing `EmbeddingGateway`/`ChatGateway` are config-only to activate.
+   With two more weeks I would implement an OpenAI-compatible adapter pair, then
+   calibrate the threshold against the golden question set.
+2. **No streaming yet** (`POST /api/v1/chat/stream`). Conversation memory and
+   the non-streaming grounded answer are in place; streaming needs the gateway
+   to expose an SSE-flushable completion plus disconnect-driven cancellation,
+   which is the next feature I would build.
+3. **No circuit breaker / retry on provider failures.** The stub never fails;
+   `EmbeddingException.CONFIGURATION` is the only failure mode today. A real
+   adapter would add backoff + a circuit breaker around the network call.
+4. **No token/cost metrics from a real model** — correlation IDs and request
+   metrics exist; token-in/out and cost are only meaningful with a real provider.
+5. **Startup recovery runs once** (on `ApplicationReadyEvent`), not on a
+   schedule; a periodic sweeper would close the gap for a worker that dies mid-queue.
+
+## One thing that surprised me
+
+Tika's `detect()` trusts the *file extension over the content*. The upload flow
+writes a `.tmp` file first, so extension-based detection reported every upload
+as `application/octet-stream` and rejected valid PDFs with 415. Switching to
+content sniffing (`tika.detect(InputStream)`) fixed it — a reminder that
+"detection" libraries quietly prioritize cheap signals over the actual bytes.
