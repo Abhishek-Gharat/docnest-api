@@ -5,6 +5,7 @@ import com.example.docnest.common.ApiException;
 import com.example.docnest.common.TenantId;
 import com.example.docnest.common.config.AppProperties;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -28,9 +29,13 @@ public class GroundedChatService {
         UUID conversation=parseConversation(request.conversationId());
         List<ChatRepository.Turn> history=history(tenant,conversation);
         float[] vector=embeddings.embed(List.of(q)).getFirst();
+        Timer.Sample retrieval=Timer.start(metrics);
         List<RetrievedChunk> chunks=repository.retrieve(tenant,blankToNull(request.category()),vector,properties.retrieval().topK(),properties.retrieval().minSimilarity());
+        retrieval.stop(Timer.builder("docnest.retrieval.latency").description("Vector retrieval time").register(metrics));
         boolean refused=chunks.isEmpty();
+        Timer.Sample model=Timer.start(metrics);
         String answer=refused?properties.chat().refusalMessage():chat.complete(prompt(q,chunks,history));
+        model.stop(Timer.builder("docnest.model.latency").description("Model completion time").register(metrics));
         UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer,refused,chunks);
         Usage usage=recordUsage(estimate(prompt(q,chunks,history)),estimate(answer));
         metrics.counter("docnest.chat.requests","result",refused?"refused":"answered").increment();
@@ -62,12 +67,16 @@ public class GroundedChatService {
         UUID conversation=parseConversation(request.conversationId());
         List<ChatRepository.Turn> history=history(tenant,conversation);
         float[] vector=embeddings.embed(List.of(q)).getFirst();
+        Timer.Sample retrieval=Timer.start(metrics);
         List<RetrievedChunk> chunks=repository.retrieve(tenant,blankToNull(request.category()),vector,properties.retrieval().topK(),properties.retrieval().minSimilarity());
+        retrieval.stop(Timer.builder("docnest.retrieval.latency").description("Vector retrieval time").register(metrics));
         events.accept(new ChatStreamEvent.Start(conversation.toString(),correlationId));
         boolean refused=chunks.isEmpty();
         if(refused){String answer=properties.chat().refusalMessage(); UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer,true,chunks); Usage usage=recordUsage(estimate(prompt(q,chunks,history)),estimate(answer)); events.accept(new ChatStreamEvent.Usage(usage.inputTokens(),usage.outputTokens(),usage.estimatedCostUsd())); events.accept(new ChatStreamEvent.Complete(conversation.toString(),message.toString(),answer,true,List.of(),correlationId)); return;}
         StringBuilder answer=new StringBuilder();
+        Timer.Sample model=Timer.start(metrics);
         chat.stream(prompt(q,chunks,history),part->{if(part!=null&&!part.isEmpty()){answer.append(part);events.accept(new ChatStreamEvent.Token(part));}});
+        model.stop(Timer.builder("docnest.model.latency").description("Model completion time").register(metrics));
         UUID message=repository.persist(tenant,conversation,blankToNull(request.category()),q,answer.toString(),false,chunks);
         List<CitationResponse> citations=chunks.stream().map(c->new CitationResponse(c.documentId().toString(),c.title(),c.pageNumber(),c.section(),c.similarity(),c.content())).toList();
         Usage usage=recordUsage(estimate(prompt(q,chunks,history)),estimate(answer.toString()));
@@ -76,6 +85,17 @@ public class GroundedChatService {
     }
     public ConversationResponse getConversation(TenantId tenant, UUID conversationId) {
         return repository.findConversation(tenant, conversationId);
+    }
+    public ConversationResponse conversationOrThrow(TenantId tenant, String id) {
+        UUID conversationId;
+        try {
+            conversationId = UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException.InvalidRequestException("conversationId must be a UUID.");
+        }
+        ConversationResponse result = repository.findConversation(tenant, conversationId);
+        if (result == null) throw new ApiException.DocumentNotFoundException("Conversation not found.");
+        return result;
     }
     private static String blankToNull(String s){return s==null||s.isBlank()?null:s.strip();}
     private static int estimate(String text){return (text.length()+3)/4;}

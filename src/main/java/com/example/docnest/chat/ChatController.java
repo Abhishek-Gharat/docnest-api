@@ -33,16 +33,7 @@ Thread.startVirtualThread(()->{try{service.stream(tenant,request,correlationId,e
   private static String name(ChatStreamEvent e){if(e instanceof ChatStreamEvent.Start)return "start";if(e instanceof ChatStreamEvent.Token)return "token";if(e instanceof ChatStreamEvent.Usage)return "usage";if(e instanceof ChatStreamEvent.Complete)return "complete";return "error";}
  @GetMapping("/conversations/{id}")
  public ConversationResponse conversation(@PathVariable String id) {
-  var tenant = TenantContext.get();
-  UUID conversationId;
-  try {
-   conversationId = UUID.fromString(id);
-  } catch (IllegalArgumentException e) {
-   throw new ApiException.InvalidRequestException("conversationId must be a UUID.");
-  }
-  var result = service.getConversation(tenant, conversationId);
-  if (result == null) throw new ApiException.DocumentNotFoundException("Conversation not found.");
-  return result;
+  return service.conversationOrThrow(TenantContext.get(), id);
  }
  private static final class Disconnected extends RuntimeException{}
 }

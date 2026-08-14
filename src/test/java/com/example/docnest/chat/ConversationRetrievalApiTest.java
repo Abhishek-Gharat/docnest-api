@@ -49,6 +49,29 @@ class ConversationRetrievalApiTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void conversationIsAvailableAtTheBriefPath() throws Exception {
+        var postResult = mockMvc.perform(post("/api/v1/chat")
+                        .header("X-Tenant-Id", tenantId)
+                        .contentType("application/json")
+                        .content("{\"question\":\"What is the policy?\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String responseBody = postResult.getResponse().getContentAsString();
+        int start = responseBody.indexOf("\"conversationId\":\"") + 18;
+        String conversationId = responseBody.substring(start, responseBody.indexOf("\"", start));
+
+        mockMvc.perform(get("/api/v1/conversations/" + conversationId)
+                        .header("X-Tenant-Id", tenantId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversationId").value(conversationId))
+                .andExpect(jsonPath("$.messages.length()").value(2));
+        mockMvc.perform(get("/api/v1/conversations/not-a-uuid")
+                        .header("X-Tenant-Id", tenantId))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
     void conversationRoundTripViaPostThenGet() throws Exception {
         // First create a conversation via POST /api/v1/chat (will be refused since no docs)
         var postResult = mockMvc.perform(post("/api/v1/chat")

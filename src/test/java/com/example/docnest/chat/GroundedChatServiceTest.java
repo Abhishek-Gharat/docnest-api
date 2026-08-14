@@ -172,6 +172,8 @@ class GroundedChatServiceTest {
         assertThat(answered.usage().inputTokens()).isPositive();
         assertThat(answered.usage().outputTokens()).isPositive();
         assertThat(answered.usage().estimatedCostUsd()).isZero();
+        assertThat(metrics.timer("docnest.retrieval.latency").count()).isEqualTo(1);
+        assertThat(metrics.timer("docnest.model.latency").count()).isEqualTo(1);
 
         when(embeddings.embed(List.of("Unknown topic?"))).thenReturn(List.of(vector));
         when(repository.retrieve(tenant, null, vector, 3, .75)).thenReturn(List.of());
