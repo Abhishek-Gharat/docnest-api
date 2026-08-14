@@ -6,6 +6,23 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 21MB
+
+app:
+  upload:
+    dir: ${APP_UPLOAD_DIR:./data/uploads}
+    max-size-bytes: ${APP_UPLOAD_MAX_SIZE_BYTES:20971520}
+  ingestion:
+    workers: ${APP_INGESTION_WORKERS:2}
+    queue-capacity: ${APP_INGESTION_QUEUE_CAPACITY:20}
+    max-attempts: ${APP_INGESTION_MAX_ATTEMPTS:3}
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"
 
 
 management:
