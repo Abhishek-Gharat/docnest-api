@@ -11,7 +11,8 @@ class ConfiguredEmbeddingGatewayTest {
 
 	private final ConfiguredEmbeddingGateway gateway = new ConfiguredEmbeddingGateway(
 			new AppProperties(null, new AppProperties.Ai("deterministic", "deterministic-local", 1536), null,
-					new AppProperties.Retrieval(5, 0.20), null));
+					new AppProperties.Retrieval(5, 0.20), null,
+					new AppProperties.Resilience(3, 200L, 5, 30000L)));
 
 	@Test
 	void similarTextsScoreHigherThanUnrelatedTexts() {

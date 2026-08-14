@@ -59,6 +59,7 @@ class EmbeddingBatchServiceTest {
                 new AppProperties.Ai("deterministic", "test", 1536),
                 new AppProperties.Ingestion(1, 1, 3, batch, Duration.ofMinutes(2), 100),
                 new AppProperties.Retrieval(5, 0.20),
-                new AppProperties.Chat("deterministic", "Insufficient evidence.", 4000));
+                new AppProperties.Chat("deterministic", "Insufficient evidence.", 4000),
+                new AppProperties.Resilience(3, 200L, 5, 30000L));
     }
 }

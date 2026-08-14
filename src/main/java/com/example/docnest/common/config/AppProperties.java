@@ -14,7 +14,7 @@ import java.time.Duration;
 @Validated
 @ConfigurationProperties(prefix = "app")
 public record AppProperties(@Valid Upload upload, @Valid Ai ai, @Valid Ingestion ingestion,
-		@Valid Retrieval retrieval, @Valid Chat chat) {
+		@Valid Retrieval retrieval, @Valid Chat chat, @Valid Resilience resilience) {
 
 	public record Upload(String dir, long maxSizeBytes) {
 	}
@@ -42,4 +42,11 @@ public record AppProperties(@Valid Upload upload, @Valid Ai ai, @Valid Ingestion
 
 	public record Chat(@NotBlank String provider, @NotBlank String refusalMessage,
 			@Min(1) @Max(20000) int maxQuestionChars) { }
+
+	public record Resilience(
+			@Min(0) @Max(5) int maxRetries,
+			@Min(100) long retryBackoffMs,
+			@Min(1) @Max(20) int cbFailureThreshold,
+			@Min(1000) long cbOpenWindowMs
+	) { }
 }

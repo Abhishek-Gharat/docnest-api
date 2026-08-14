@@ -18,4 +18,8 @@ public final class EmbeddingException extends RuntimeException {
     public Kind kind() {
         return kind;
     }
+
+    public Kind getKind() {
+        return kind;
+    }
 }

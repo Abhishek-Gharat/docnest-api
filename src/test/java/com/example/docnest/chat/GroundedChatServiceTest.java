@@ -35,7 +35,8 @@ class GroundedChatServiceTest {
                 new AppProperties.Ai("deterministic", "test", 1536),
                 new AppProperties.Ingestion(1, 1, 1, 1, Duration.ofSeconds(1), 1),
                 new AppProperties.Retrieval(3, .75),
-                new AppProperties.Chat("deterministic", "REFUSAL", 100));
+                new AppProperties.Chat("deterministic", "REFUSAL", 100),
+                new AppProperties.Resilience(3, 200L, 5, 30000L));
         service = new GroundedChatService(embeddings, chat, repository, properties, new SimpleMeterRegistry());
     }
 
