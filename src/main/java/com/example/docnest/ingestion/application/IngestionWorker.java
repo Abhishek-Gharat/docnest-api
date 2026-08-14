@@ -1,5 +1,6 @@
 package com.example.docnest.ingestion.application;
 
+import com.example.docnest.ai.EmbeddingException;
 import com.example.docnest.common.TenantId;
 import com.example.docnest.document.domain.Document;
 import com.example.docnest.document.domain.DocumentId;
@@ -35,13 +36,15 @@ public class IngestionWorker {
 	private final FileStorageService storage;
 	private final ExtractionService extraction;
 	private final RecursiveChunker chunker;
+	private final EmbeddingBatchService embeddings;
 
 	public IngestionWorker(DocumentRepository repository, FileStorageService storage,
-			ExtractionService extraction, RecursiveChunker chunker) {
+			ExtractionService extraction, RecursiveChunker chunker, EmbeddingBatchService embeddings) {
 		this.repository = repository;
 		this.storage = storage;
 		this.extraction = extraction;
 		this.chunker = chunker;
+		this.embeddings = embeddings;
 	}
 
 	public void ingest(IngestionJob job) {
@@ -69,19 +72,36 @@ public class IngestionWorker {
 				fail(job, "NO_EXTRACTABLE_TEXT");
 				return;
 			}
-			repository.replaceChunks(job.tenantId(), job.documentId(), chunks.stream()
-					.map(c -> new DocumentRepository.ChunkRow(UUID.randomUUID(), c.index(), c.content(),
-							c.pageNumber(), c.section(), c.tokenCount()))
-					.toList());
-			log.info("Ingested document {}: {} chunks", job.documentId(), chunks.size());
+			List<float[]> vectors = embeddings.embed(chunks);
+			List<DocumentRepository.EmbeddedChunkRow> rows = new java.util.ArrayList<>(chunks.size());
+			for (int i = 0; i < chunks.size(); i++) {
+				Chunk c = chunks.get(i);
+				rows.add(new DocumentRepository.EmbeddedChunkRow(UUID.randomUUID(), c.index(), c.content(),
+						c.pageNumber(), c.section(), c.tokenCount(), vectors.get(i)));
+			}
+			if (repository.finalizeReady(job.tenantId(), job.documentId(), rows)) {
+				log.info("Ingested document {}: {} embedded chunks, status READY", job.documentId(), chunks.size());
+			}
 		} catch (ExtractionException e) {
 			fail(job, e.getCode());
+		} catch (EmbeddingException e) {
+			fail(job, embeddingReason(e.kind()));
 		} catch (Exception e) {
 			log.error("Ingestion failed for {}", job.documentId(), e);
 			fail(job, "INTERNAL_INGESTION_ERROR");
 		} finally {
 			MDC.clear();
 		}
+	}
+
+	private static String embeddingReason(EmbeddingException.Kind kind) {
+		return switch (kind) {
+			case TRANSIENT, TIMEOUT -> "EMBEDDING_PROVIDER_UNAVAILABLE";
+			case AUTHENTICATION -> "EMBEDDING_AUTH_FAILED";
+			case CONFIGURATION -> "EMBEDDING_CONFIGURATION_INVALID";
+			case DIMENSION_MISMATCH -> "EMBEDDING_DIMENSION_MISMATCH";
+			case MALFORMED_RESPONSE -> "EMBEDDING_RESPONSE_INVALID";
+		};
 	}
 
 	private void fail(IngestionJob job, String reason) {

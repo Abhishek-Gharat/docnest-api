@@ -173,6 +173,44 @@ public class DocumentRepository {
 				.addValue("now", OffsetDateTime.now()));
 	}
 
+	/** Atomic tenant-scoped replacement and READY transition. */
+	@Transactional
+	public boolean finalizeReady(TenantId tenantId, DocumentId documentId, List<EmbeddedChunkRow> chunks) {
+		var p = new MapSqlParameterSource().addValue("tenantId", tenantId.value()).addValue("id", documentId.value());
+		if (jdbc.query("SELECT id FROM documents WHERE tenant_id=:tenantId AND id=:id AND status='PROCESSING' FOR UPDATE",
+				p, (rs, n) -> rs.getObject(1, UUID.class)).isEmpty()) return false;
+		jdbc.update("DELETE FROM document_chunks WHERE tenant_id=:tenantId AND document_id=:id", p);
+		if (!chunks.isEmpty()) jdbc.batchUpdate("""
+				INSERT INTO document_chunks (id,document_id,tenant_id,chunk_index,content,page_number,section,token_count,embedding,created_at)
+				VALUES (:chunkId,:documentId,:tenantId,:chunkIndex,:content,:pageNumber,:section,:tokenCount,CAST(:embedding AS vector),:createdAt)
+				""", chunks.stream().map(c -> new MapSqlParameterSource()
+				.addValue("chunkId", c.id()).addValue("documentId", documentId.value()).addValue("tenantId", tenantId.value())
+				.addValue("chunkIndex", c.chunkIndex()).addValue("content", c.content()).addValue("pageNumber", c.pageNumber())
+				.addValue("section", c.section()).addValue("tokenCount", c.tokenCount()).addValue("embedding", vectorLiteral(c.embedding()))
+				.addValue("createdAt", OffsetDateTime.now())).toArray(MapSqlParameterSource[]::new));
+		return jdbc.update("UPDATE documents SET status='READY',chunk_count=:count,error_message=NULL,updated_at=:now WHERE tenant_id=:tenantId AND id=:id AND status='PROCESSING'",
+				p.addValue("count", chunks.size()).addValue("now", OffsetDateTime.now())) == 1;
+	}
+
+	public List<RecoveryCandidate> findStaleProcessing(OffsetDateTime cutoff, int limit) {
+		return jdbc.query("SELECT tenant_id,id,storage_key,ingestion_attempt FROM documents WHERE status='PROCESSING' AND updated_at<:cutoff ORDER BY updated_at,id LIMIT :limit",
+				new MapSqlParameterSource().addValue("cutoff", cutoff).addValue("limit", limit),
+				(rs, n) -> new RecoveryCandidate(new TenantId(rs.getObject("tenant_id", UUID.class)),
+						new DocumentId(rs.getObject("id", UUID.class)), rs.getString("storage_key"), rs.getInt("ingestion_attempt")));
+	}
+
+	private static String vectorLiteral(float[] vector) {
+		StringBuilder value = new StringBuilder("[");
+		for (int i = 0; i < vector.length; i++) { if (i > 0) value.append(','); value.append(Float.toString(vector[i])); }
+		return value.append(']').toString();
+	}
+
+	public record EmbeddedChunkRow(UUID id, int chunkIndex, String content, Integer pageNumber,
+			String section, int tokenCount, float[] embedding) { }
+
+	public record RecoveryCandidate(TenantId tenantId, DocumentId documentId, String storageKey,
+			int ingestionAttempt) { }
+
 	public record ChunkRow(UUID id, int chunkIndex, String content, Integer pageNumber,
 			String section, int tokenCount) {
 	}

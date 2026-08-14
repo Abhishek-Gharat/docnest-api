@@ -79,7 +79,7 @@ class IngestionAsyncApiTest extends AbstractIntegrationTest {
 		String id = uploaded.path("id").asText();
 
 		JsonNode ready = awaitChunks(id, 3);
-		assertThat(ready.path("status").asText()).isEqualTo("PROCESSING");
+		assertThat(ready.path("status").asText()).isEqualTo("READY");
 		assertThat(ready.path("chunkCount").asInt()).isEqualTo(3);
 
 		var pages = jdbcTemplate.queryForList(

@@ -28,11 +28,18 @@ public class IngestionQueue implements IngestionJobSubmitter {
 
 	@Override
 	public void submit(TenantId tenantId, DocumentId documentId) {
-		IngestionJob job = new IngestionJob(tenantId, documentId, CorrelationContext.get(), 0);
+		if (!submit(new IngestionJob(tenantId, documentId, CorrelationContext.get(), 0))) {
+			throw new ApiException.IngestionQueueFullException();
+		}
+	}
+
+	/** Recovery submission retains the persisted expected attempt and never compensates storage. */
+	public boolean submit(IngestionJob job) {
 		try {
 			executor.execute(() -> worker.ingest(job));
+			return true;
 		} catch (TaskRejectedException e) {
-			throw new ApiException.IngestionQueueFullException();
+			return false;
 		}
 	}
 }

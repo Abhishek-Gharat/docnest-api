@@ -15,10 +15,24 @@ app:
   upload:
     dir: ${APP_UPLOAD_DIR:./data/uploads}
     max-size-bytes: ${APP_UPLOAD_MAX_SIZE_BYTES:20971520}
+  ai:
+    provider: ${APP_AI_PROVIDER:deterministic}
+    embedding-model: ${APP_EMBEDDING_MODEL:deterministic-local}
+    embedding-dimensions: ${APP_EMBEDDING_DIMENSIONS:1536}
   ingestion:
     workers: ${APP_INGESTION_WORKERS:2}
     queue-capacity: ${APP_INGESTION_QUEUE_CAPACITY:20}
     max-attempts: ${APP_INGESTION_MAX_ATTEMPTS:3}
+    embedding-batch-size: ${APP_EMBEDDING_BATCH_SIZE:64}
+    recovery-grace: ${APP_INGESTION_RECOVERY_GRACE:PT2M}
+    recovery-page-size: ${APP_INGESTION_RECOVERY_PAGE_SIZE:100}
+  retrieval:
+    top-k: ${APP_RETRIEVAL_TOP_K:5}
+    min-similarity: ${APP_RETRIEVAL_MIN_SIMILARITY:0.20}
+  chat:
+    provider: ${APP_CHAT_PROVIDER:deterministic}
+    refusal-message: ${APP_CHAT_REFUSAL_MESSAGE:I do not have sufficient grounded evidence to answer that question.}
+    max-question-chars: ${APP_CHAT_MAX_QUESTION_CHARS:4000}
 
 logging:
   pattern:
@@ -29,7 +43,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,metrics
   endpoint:
     health:
       show-components: always
