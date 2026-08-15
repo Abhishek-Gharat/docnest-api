@@ -28,7 +28,7 @@ app:
     recovery-page-size: ${APP_INGESTION_RECOVERY_PAGE_SIZE:100}
   retrieval:
     top-k: ${APP_RETRIEVAL_TOP_K:5}
-    min-similarity: ${APP_RETRIEVAL_MIN_SIMILARITY:0.20}
+    min-similarity: ${APP_RETRIEVAL_MIN_SIMILARITY:0.35}
   chat:
     provider: ${APP_CHAT_PROVIDER:deterministic}
     refusal-message: ${APP_CHAT_REFUSAL_MESSAGE:I do not have sufficient grounded evidence to answer that question.}

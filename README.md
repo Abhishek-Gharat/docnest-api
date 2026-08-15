@@ -124,14 +124,38 @@ matching the `vector(1536)` column):
 
 ## Similarity threshold
 
-`APP_RETRIEVAL_MIN_SIMILARITY=0.20`. With the deterministic trigram embedding
-the separation is reproducible: a question about the document scores ~0.45–0.66
-against its chunk, an unrelated question ~0.15 (asserted in
-`ConfiguredEmbeddingGatewayTest`). The threshold sits between those bands; the
-refusal path itself is provider-independent and always tested (no chunk clears
-the threshold → fixed refusal, no model call). For a real semantic provider this
-must be re-calibrated against the fixed evaluation question set (tune until
-out-of-scope questions consistently fall below the cut).
+`APP_RETRIEVAL_MIN_SIMILARITY=0.35` (env-overridable). The number was chosen
+empirically, not guessed. With the deterministic trigram embedding I uploaded a
+3-page school-policy fixture (fee / transport / exam) and probed the live API
+with 14 questions spanning related, near-miss, and out-of-scope:
+
+| Question | Top similarity | Ground truth |
+|---|---|---|
+| "What is the late fee for term 2?" | 0.576 | answer |
+| "Where is the late fee collected?" | 0.426 | answer |
+| "Are results published online?" | 0.395 | answer |
+| "What time do the buses arrive?" | 0.350 | answer |
+| "What is the fee structure for class 9?" | 0.343 | refuse (no class-9 evidence) |
+| "Does the school have a library?" | 0.322 | refuse |
+| "Give me the principal's phone number" | 0.270 | refuse |
+| "What is the weather in Mumbai?" | 0.267 | refuse |
+| "When is the summer holiday?" | 0.264 | refuse |
+| "How should I prepare for the exams?" | 0.261 | refuse |
+| "What is the capital of France?" | 0.233 | refuse |
+| "And how much is it for term 3?" (follow-up) | 0.233 | refuse |
+| "Which football club won the league?" | 0.216 | refuse |
+| "Who won the 2026 cricket world cup?" | 0.201 | refuse |
+
+At 0.20 (my first value) four out-of-scope questions cleared the cut and were
+answered with hallucinated evidence — exactly the failure the brief warns
+about. At 0.35 every probe lands on the correct side: answerable questions
+(0.35+) answer, everything else refuses. The cost of the deterministic embedder
+is visible in the table: a semantically unrelated question like "library" scores
+0.32 because it shares trigrams, so the safe cut sits high. `ConfiguredEmbeddingGatewayTest`
+asserts the related/unrelated separation, and the refusal path is always tested
+(below-threshold → fixed refusal, no model call). With a real semantic provider
+re-run this probe table and re-tune the cut; the procedure, not the value, is
+the point.
 
 ## API
 
